@@ -20,6 +20,9 @@ namespace Project.WorldMap
         [Tooltip("주차 종료 파이프라인을 구동하는 TurnResolutionDriver")]
         [SerializeField] private TurnResolutionDriver _turnDriver;
 
+        [Tooltip("현재 주차, AP, [주차 종료] 및 [캠프 설치] 버튼을 제어하는 WorldMapHudView")]
+        [SerializeField] private WorldMapHudView _hudView;
+
         [Header("Campaign Initial Settings")]
         [Tooltip("캠페인 최대 제한 주차 (보통 208, 어려움 104, 지옥 52, 쉬움 0=무제한)")]
         [Min(0)]
@@ -42,6 +45,11 @@ namespace Project.WorldMap
         private SupplyLineSystem _supplyLineSystem;
         private ExpeditionMovementSystem _movementSystem;
         private TurnResolutionManager _turnManager;
+        private BaseCampSystem _baseCampSystem;
+        #endregion
+
+        #region Constants
+        private const int InitialHqSightRadius = 1;
         #endregion
 
         #region Unity Lifecycle
@@ -71,6 +79,8 @@ namespace Project.WorldMap
             var worldState = new WorldTurnState(hqCoords, _maxWeeks, _initialBaseAP);
             _turnManager = new TurnResolutionManager(worldState);
 
+            _baseCampSystem = new BaseCampSystem(_gridModel, _supplyLineSystem);
+
             // 1단계 보급로 안전 검사 핸들러 등록 (2~6단계 핸들러 구현 시 동일하게 RegisterHandler로 추가)
             _turnManager.RegisterHandler(new LogisticsHazardPhaseHandler(_gridModel, _supplyLineSystem));
         }
@@ -89,15 +99,30 @@ namespace Project.WorldMap
                 {
                     var coords = new HexCoordinates(q, r);
                     bool isHq = coords == hqCoords;
+                    bool isInitialSight = coords.DistanceTo(hqCoords) <= InitialHqSightRadius;
 
                     Faction owner = isHq ? Faction.DemonKing : Faction.Neutral;
                     TileFlags flags = TileFlags.IsTraversable;
+
                     if (isHq)
                     {
-                        flags |= TileFlags.IsExplored | TileFlags.HasSupplyLine;
+                        flags |= TileFlags.HasSupplyLine;
+                    }
+
+                    if (isInitialSight)
+                    {
+                        flags |= TileFlags.IsExplored;
                     }
 
                     _gridModel.AddTile(new HexTileData(coords, owner, flags));
+
+                    // [임시 진단 로그] 외곽 타일 (2, 0)의 초기 생성 상태 1회 출력
+                    if (coords.Q == 2 && coords.R == 0)
+                    {
+                        int dist = coords.DistanceTo(hqCoords);
+                        _gridModel.TryGetTile(coords, out var created);
+                        Debug.Log($"[FogDebug] coords={coords}, dist={dist}, isInitialSight={isInitialSight}, flags={created.Flags}, IsExplored={created.IsExplored}");
+                    }
                 }
             }
         }
@@ -106,8 +131,8 @@ namespace Project.WorldMap
         {
             if (_worldMapView != null)
             {
-                _worldMapView.BindModel(_gridModel, _movementSystem);
-                // TODO: _worldMapView.GenerateVisualMap(); 구현 후 여기서 호출
+                _worldMapView.BindModel(_gridModel, _movementSystem, _turnManager, _baseCampSystem);
+                _worldMapView.GenerateVisualMap();
             }
             else
             {
@@ -121,6 +146,15 @@ namespace Project.WorldMap
             else
             {
                 Debug.LogError($"[{nameof(WorldMapBootstrap)}] _turnDriver 참조가 연결되지 않았습니다.", this);
+            }
+
+            if (_hudView != null)
+            {
+                _hudView.Initialize(_turnManager, _turnDriver, _worldMapView);
+            }
+            else
+            {
+                Debug.LogWarning($"[{nameof(WorldMapBootstrap)}] _hudView 참조가 연결되지 않았습니다.", this);
             }
 
             // 초기 보급망 1회 계산 및 뷰 일괄 동기화

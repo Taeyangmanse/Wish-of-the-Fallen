@@ -11,16 +11,6 @@ namespace Project.WorldMap
     /// </summary>
     public sealed class TurnResolutionDriver : MonoBehaviour
     {
-        #if UNITY_EDITOR
-                private void OnValidate()
-                {
-                    if (Application.isPlaying)
-                    {
-                        _phaseDelay = new WaitForSeconds(_phaseDelaySeconds);
-                    }
-                }
-        #endif
-
         #region Inspector Settings
         [Header("Resolution Timing")]
         [Tooltip("결산 각 단계(1~6단계) 완료 후 다음 단계로 넘어가기 전 연출 대기 시간(초)")]
@@ -46,6 +36,9 @@ namespace Project.WorldMap
         #endregion
 
         #region Events
+        /// <summary>결산 파이프라인 진행 상태(true: 시작, false: 종료)가 변경될 때 발행됩니다.</summary>
+        public event Action<bool> OnResolutionStateChanged;
+
         /// <summary>각 결산 단계가 실행된 직후 UI·연출 갱신용으로 발행됩니다.</summary>
         public event Action<PhaseExecutionResult> OnPhaseExecuted;
 
@@ -66,7 +59,7 @@ namespace Project.WorldMap
             if (_resolutionCoroutine != null)
             {
                 StopActiveCoroutine();
-                _isResolving = false;
+                SetResolving(false);
             }
         }
 
@@ -75,6 +68,16 @@ namespace Project.WorldMap
             StopActiveCoroutine();
             UnbindEvents();
         }
+
+#if UNITY_EDITOR
+        private void OnValidate()
+        {
+            if (Application.isPlaying)
+            {
+                _phaseDelay = new WaitForSeconds(_phaseDelaySeconds);
+            }
+        }
+#endif
         #endregion
 
         #region Public Methods
@@ -84,7 +87,7 @@ namespace Project.WorldMap
         public void Initialize(TurnResolutionManager turnManager)
         {
             StopActiveCoroutine();
-            _isResolving = false;
+            SetResolving(false);
             _isWaitingForCombat = false;
 
             UnbindEvents();
@@ -110,7 +113,7 @@ namespace Project.WorldMap
                 return;
             }
 
-            _isResolving = true;
+            SetResolving(true);
             _resolutionCoroutine = StartCoroutine(ExecutePipelineRoutine());
         }
 
@@ -156,7 +159,7 @@ namespace Project.WorldMap
             }
 
             _resolutionCoroutine = null;
-            _isResolving = false;
+            SetResolving(false);
         }
 
         private void HandleNewWeekStarted(int newWeek)
@@ -184,6 +187,14 @@ namespace Project.WorldMap
                 StopCoroutine(_resolutionCoroutine);
                 _resolutionCoroutine = null;
             }
+        }
+
+        private void SetResolving(bool isResolving)
+        {
+            if (_isResolving == isResolving) return;
+
+            _isResolving = isResolving;
+            OnResolutionStateChanged?.Invoke(_isResolving);
         }
         #endregion
     }

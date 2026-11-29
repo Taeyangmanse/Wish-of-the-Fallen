@@ -1,13 +1,13 @@
 ﻿using UnityEngine;
-using Project.Core.HexGrid;
 using Project.Core.Common;
+using Project.Core.HexGrid;
 
 namespace Project.WorldMap
 {
     /// <summary>
-    /// 개별 헥스 타일의 점령 색상, 전장의 안개, 보급선 시각화 상태를 갱신하는 렌더러 뷰입니다.
+    /// 개별 헥스 타일의 점령 색상, 전장의 안개, 보급선, 임시 베이스캠프 마커 시각화 상태를 갱신하는 렌더러 뷰입니다.
     /// </summary>
-    public class HexTileRenderer : MonoBehaviour
+    public sealed class HexTileRenderer : MonoBehaviour
     {
         #region Inspector Settings
         [Header("Sprite Renderers")]
@@ -19,6 +19,9 @@ namespace Project.WorldMap
 
         [Tooltip("보급선 연결 시 활성화되는 시각화 오버레이 SpriteRenderer")]
         [SerializeField] private SpriteRenderer _supplyLineRenderer;
+
+        [Tooltip("임시 베이스캠프가 설치된 타일에 표시할 마커 SpriteRenderer")]
+        [SerializeField] private SpriteRenderer _campMarkerRenderer;
 
         [Header("Faction Colors")]
         [Tooltip("마왕군(DemonKing) 점령 타일에 적용할 색상")]
@@ -72,6 +75,12 @@ namespace Project.WorldMap
             {
                 bool showSupply = (tileData.Owner == Faction.DemonKing) && tileData.HasSupply;
                 _supplyLineRenderer.enabled = showSupply;
+            }
+
+            // 4. 임시 베이스캠프 마커 시각화
+            if (_campMarkerRenderer != null)
+            {
+                _campMarkerRenderer.enabled = tileData.HasBaseCamp;
             }
         }
         #endregion

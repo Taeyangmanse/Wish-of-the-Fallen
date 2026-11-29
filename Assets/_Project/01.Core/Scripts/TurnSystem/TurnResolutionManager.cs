@@ -61,7 +61,7 @@ namespace Project.Core.TurnSystem
             if (phaseToRun == TurnPhase.Step6_NewWeekDawn)
             {
                 _state.CurrentWeek++;
-                _state.CurrentAP = _state.BaseMaxAP;
+                _state.RefillAP();
 
                 if (_state.IsTimeLimitExceeded)
                 {

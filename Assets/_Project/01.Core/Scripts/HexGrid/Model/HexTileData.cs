@@ -9,10 +9,11 @@ namespace Project.Core.HexGrid
     public enum TileFlags : byte
     {
         None = 0,
-        IsExplored = 1 << 0, // 시야 확보 여부
+        IsExplored = 1 << 0,    // 시야 확보 여부
         IsTraversable = 1 << 1, // 이동 가능 지형
         HasSupplyLine = 1 << 2, // 보급선 연결 여부
-        IsCorrupted = 1 << 3  // 오염/독기 상태
+        IsCorrupted = 1 << 3,   // 오염/독기 상태
+        HasBaseCamp = 1 << 4    // 임시 베이스캠프 설치 여부
     }
 
     public readonly struct HexTileData : IEquatable<HexTileData>
@@ -34,6 +35,7 @@ namespace Project.Core.HexGrid
         public bool IsTraversable => (Flags & TileFlags.IsTraversable) != 0;
         public bool IsExplored => (Flags & TileFlags.IsExplored) != 0;
         public bool IsCorrupted => (Flags & TileFlags.IsCorrupted) != 0;
+        public bool HasBaseCamp => (Flags & TileFlags.HasBaseCamp) != 0;
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public HexTileData WithFaction(Faction newOwner)
@@ -61,5 +63,14 @@ namespace Project.Core.HexGrid
         public override bool Equals(object obj) => obj is HexTileData other && Equals(other);
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public override int GetHashCode() => Coordinates.GetHashCode();
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public HexTileData WithBaseCampState(bool hasCamp)
+        {
+            var nextFlags = hasCamp
+                ? (Flags | TileFlags.HasBaseCamp)
+                : (Flags & ~TileFlags.HasBaseCamp);
+
+            return new HexTileData(Coordinates, Owner, nextFlags);
+        }
     }
 }
