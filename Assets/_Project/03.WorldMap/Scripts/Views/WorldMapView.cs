@@ -1,7 +1,9 @@
-﻿using System.Collections;
+﻿using System;
+using System.Collections;
 using System.Collections.Generic;
 using UnityEngine;
 using Project.Core.Common;
+using Project.Core.Expedition;
 using Project.Core.HexGrid;
 using Project.Core.TurnSystem;
 using Project.WorldMap.Data;
@@ -11,11 +13,10 @@ namespace Project.WorldMap
     /// <summary>
     /// 월드맵 타일 렌더링과 원정대 이동 연출 및 입력을 담당하는 프레젠테이션 뷰입니다.
     /// </summary>
-    public class WorldMapView : MonoBehaviour
+    public sealed class WorldMapView : MonoBehaviour
     {
         #region Constants
         private const int DefaultPathBufferCapacity = 32;
-        private const int HexNeighborCount = 6;
         private const float StepDelaySeconds = 0.15f;
 
         private static readonly WaitForSeconds StepDelay = new(StepDelaySeconds);
@@ -38,28 +39,28 @@ namespace Project.WorldMap
         [SerializeField] private ExpeditionMarkerView _expeditionMarker;
         #endregion
 
-        #region Events
-        /// <summary>원정대 이동 연출 시작(true) 및 종료(false) 시 발행됩니다.</summary>
-        public event System.Action<bool> OnMovementStateChanged;
-        #endregion
-
         #region Runtime State
         private HexGridModel _gridModel;
         private ExpeditionMovementSystem _movementSystem;
         private TurnResolutionManager _turnManager;
         private BaseCampSystem _baseCampSystem;
+        private ExpeditionPartyManager _partyManager;
 
         private readonly Dictionary<HexCoordinates, HexTileRenderer> _renderers = new();
         private readonly List<HexCoordinates> _pathBuffer = new(DefaultPathBufferCapacity);
 
         private Coroutine _movementCoroutine;
-        private HexCoordinates _currentExpeditionPos;
         private bool _isMoving;
         #endregion
 
         #region Properties
         /// <summary>현재 원정대 이동 연출 코루틴이 진행 중인지 여부.</summary>
         public bool IsMoving => _isMoving;
+        #endregion
+
+        #region Events
+        /// <summary>원정대 이동 연출 시작(true) 및 종료(false) 시 발행됩니다.</summary>
+        public event Action<bool> OnMovementStateChanged;
         #endregion
 
         #region Unity Lifecycle
@@ -76,13 +77,14 @@ namespace Project.WorldMap
 
         #region Public Methods
         /// <summary>
-        /// 도메인 모델, 이동 시스템, 주차 결산 매니저를 뷰에 바인딩하고 타일 갱신 이벤트를 구독합니다.
+        /// 도메인 모델과 이동·캠프·파티·주차 시스템을 뷰에 바인딩하고 타일 갱신 이벤트를 구독합니다.
         /// </summary>
         public void BindModel(
             HexGridModel gridModel,
             ExpeditionMovementSystem movementSystem,
             TurnResolutionManager turnManager,
-            BaseCampSystem baseCampSystem)
+            BaseCampSystem baseCampSystem,
+            ExpeditionPartyManager partyManager)
         {
             StopMovementCoroutine();
             UnbindEvents();
@@ -91,14 +93,11 @@ namespace Project.WorldMap
             _movementSystem = movementSystem;
             _turnManager = turnManager;
             _baseCampSystem = baseCampSystem;
+            _partyManager = partyManager;
 
-            if (_turnManager != null)
+            if (_partyManager?.ActiveParty != null && _expeditionMarker != null)
             {
-                _currentExpeditionPos = _turnManager.State.HqCoordinates;
-                if (_expeditionMarker != null)
-                {
-                    _expeditionMarker.SnapTo(HexMetrics.CoordinatesToPosition(_currentExpeditionPos));
-                }
+                _expeditionMarker.SnapTo(HexMetrics.CoordinatesToPosition(_partyManager.ActiveParty.Position));
             }
 
             if (_gridModel != null)
@@ -143,25 +142,27 @@ namespace Project.WorldMap
         /// </summary>
         public void OnTileClicked(HexCoordinates targetCoords)
         {
-            // 이동 연출 중, 미바인딩 상태, 또는 플레이어 행동 페이즈가 아닐 때 입력 차단
             if (_isMoving ||
                 _gridModel == null ||
                 _movementSystem == null ||
                 _turnManager == null ||
+                _partyManager?.ActiveParty == null ||
                 _turnManager.CurrentPhase != TurnPhase.PlayerAction)
             {
                 return;
             }
 
-            HexCoordinates currentPos = GetCurrentExpeditionPosition();
-            ExpeditionMovementContext context = GetCurrentContext();
+            ExpeditionParty activeParty = _partyManager.ActiveParty;
+            HexCoordinates currentPos = activeParty.Position;
+            ExpeditionMovementContext context = GetCurrentContext(activeParty);
 
             var result = _movementSystem.TryMoveExpedition(
                 currentPos, targetCoords, in context, _pathBuffer);
 
             if (result.IsSuccess)
             {
-                _movementCoroutine = StartCoroutine(ExecuteMovementRoutine(currentPos, targetCoords, result));
+                _movementCoroutine = StartCoroutine(
+                    ExecuteMovementRoutine(activeParty.PartyId, currentPos, targetCoords, result));
             }
             else
             {
@@ -177,16 +178,20 @@ namespace Project.WorldMap
             if (_isMoving ||
                 _baseCampSystem == null ||
                 _turnManager == null ||
+                _partyManager?.ActiveParty == null ||
                 _turnManager.CurrentPhase != TurnPhase.PlayerAction)
             {
                 return;
             }
 
-            var result = _baseCampSystem.TryBuildBaseCamp(_currentExpeditionPos, _turnManager.State);
+            ExpeditionParty activeParty = _partyManager.ActiveParty;
+            HexCoordinates campCoords = activeParty.Position;
+            var result = _baseCampSystem.TryBuildBaseCamp(
+                campCoords, _turnManager.State, ownerFaction: activeParty.Faction);
 
             if (result == CampBuildFailureReason.None)
             {
-                Debug.Log($"[WorldMapView] 베이스캠프 설치 완료: {_currentExpeditionPos} | 잔여 AP: {_turnManager.State.CurrentAP}/{_turnManager.State.BaseMaxAP}");
+                Debug.Log($"[WorldMapView] 베이스캠프 설치 완료: {campCoords} | 잔여 AP: {_turnManager.State.CurrentAP}/{_turnManager.State.BaseMaxAP}");
             }
             else
             {
@@ -219,6 +224,7 @@ namespace Project.WorldMap
         }
 
         private IEnumerator ExecuteMovementRoutine(
+            int partyId,
             HexCoordinates startPos,
             HexCoordinates targetPos,
             MovementExecutionResult result)
@@ -244,8 +250,8 @@ namespace Project.WorldMap
                 }
             }
 
-            CommitMovement(startPos, targetPos, result);
-            _gridModel.FlushDirtyTiles();
+            // 도메인 확정 (위치, AP 차감, 시야 개방, 더티 타일 Flush 일괄 처리)
+            CommitMovement(partyId, startPos, targetPos, result);
 
             _movementCoroutine = null;
             _isMoving = false;
@@ -271,6 +277,12 @@ namespace Project.WorldMap
 
             if (wasMoving)
             {
+                if (_partyManager?.ActiveParty != null && _expeditionMarker != null)
+                {
+                    _expeditionMarker.SnapTo(
+                        HexMetrics.CoordinatesToPosition(_partyManager.ActiveParty.Position));
+                }
+
                 OnMovementStateChanged?.Invoke(false);
             }
         }
@@ -288,37 +300,41 @@ namespace Project.WorldMap
             _renderers.Clear();
         }
 
-        private HexCoordinates GetCurrentExpeditionPosition() => _currentExpeditionPos;
-
-        private ExpeditionMovementContext GetCurrentContext()
+        private ExpeditionMovementContext GetCurrentContext(ExpeditionParty party)
         {
             int currentAP = _turnManager.State.CurrentAP;
 
             if (_expeditionSettings != null)
             {
-                return _expeditionSettings.CreateContext(Faction.DemonKing, currentAP);
+                var baseContext = _expeditionSettings.CreateContext(party.Faction, currentAP);
+                if (party.AmbushChanceReduction <= 0)
+                {
+                    return baseContext;
+                }
+
+                return new ExpeditionMovementContext(
+                    faction: baseContext.Faction,
+                    currentAP: baseContext.CurrentAP,
+                    costAP: baseContext.CostAP,
+                    maxWildernessRange: baseContext.MaxWildernessRange,
+                    maxSupplyRange: baseContext.MaxSupplyRange,
+                    ambushChanceReduction: baseContext.AmbushChanceReduction + party.AmbushChanceReduction);
             }
 
             Debug.LogWarning($"[{nameof(WorldMapView)}] _expeditionSettings가 미연결되어 기본 컨텍스트를 사용합니다.", this);
-            return new ExpeditionMovementContext(Faction.DemonKing, currentAP);
+            return new ExpeditionMovementContext(
+                party.Faction,
+                currentAP,
+                ambushChanceReduction: party.AmbushChanceReduction);
         }
 
-        private void CommitMovement(HexCoordinates start, HexCoordinates target, MovementExecutionResult result)
+        private void CommitMovement(int partyId, HexCoordinates start, HexCoordinates target, MovementExecutionResult result)
         {
-            _currentExpeditionPos = target;
+            _partyManager.CommitPartyMove(
+                partyId, target, result.ConsumedAP, _gridModel, _turnManager.State);
 
-            // AP 차감 확정
             WorldTurnState state = _turnManager.State;
-            state.ConsumeAP(result.ConsumedAP);
-
-            // 도착 타일 및 주변 1칸(인접 6방향) 시야 개방
-            _gridModel.SetExplored(target, true);
-            for (int i = 0; i < HexNeighborCount; i++)
-            {
-                _gridModel.SetExplored(target.GetNeighbor(i), true);
-            }
-
-            Debug.Log($"[WorldMapView] 이동 완료: {start} -> {target} | 잔여 AP: {state.CurrentAP}/{state.BaseMaxAP} | 기습: {result.IsAmbushed} (확률 {result.AmbushChance}%, 주사위 {result.AmbushRoll})");
+            Debug.Log($"[WorldMapView] 파티 #{partyId} 이동 완료: {start} -> {target} | 잔여 AP: {state.CurrentAP}/{state.BaseMaxAP} | 기습: {result.IsAmbushed} (확률 {result.AmbushChance}%, 주사위 {result.AmbushRoll})");
         }
 
         private void ShowWarningUI(MovementFailureReason reason)

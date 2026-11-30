@@ -1,6 +1,7 @@
 ﻿using TMPro;
 using UnityEngine;
 using UnityEngine.UI;
+using Project.Core.Economy;
 using Project.Core.TurnSystem;
 
 namespace Project.WorldMap
@@ -23,12 +24,26 @@ namespace Project.WorldMap
 
         [Tooltip("현재 원정대 위치에 임시 베이스캠프(2 AP)를 설치하는 버튼")]
         [SerializeField] private Button _buildCampButton;
+
+        [Header("Resource UI References")]
+        [Tooltip("보유 골드를 표시할 TextMeshProUGUI")]
+        [SerializeField] private TMP_Text _goldText;
+
+        [Tooltip("보유 식량을 표시할 TextMeshProUGUI")]
+        [SerializeField] private TMP_Text _foodText;
+
+        [Tooltip("보유 비전 정수를 표시할 TextMeshProUGUI")]
+        [SerializeField] private TMP_Text _arcaneEssenceText;
+
+        [Tooltip("보유 대지맥의 쐐기를 표시할 TextMeshProUGUI")]
+        [SerializeField] private TMP_Text _leylineWedgeText;
         #endregion
 
         #region Runtime State
         private TurnResolutionManager _turnManager;
         private TurnResolutionDriver _turnDriver;
         private WorldMapView _worldMapView;
+        private CampaignResourceWallet _resourceWallet;
         #endregion
 
         #region Unity Lifecycle
@@ -40,18 +55,20 @@ namespace Project.WorldMap
 
         #region Public Methods
         /// <summary>
-        /// Bootstrap에서 도메인 매니저, 드라이버, 맵 뷰를 주입받아 초기 UI를 동기화합니다.
+        /// Bootstrap에서 도메인 매니저, 드라이버, 맵 뷰, 자원 보관소를 주입받아 초기 UI를 동기화합니다.
         /// </summary>
         public void Initialize(
             TurnResolutionManager turnManager,
             TurnResolutionDriver turnDriver,
-            WorldMapView worldMapView)
+            WorldMapView worldMapView,
+            CampaignResourceWallet resourceWallet)
         {
             UnbindEvents();
 
             _turnManager = turnManager;
             _turnDriver = turnDriver;
             _worldMapView = worldMapView;
+            _resourceWallet = resourceWallet;
 
             BindEvents();
             RefreshAll();
@@ -89,6 +106,11 @@ namespace Project.WorldMap
             {
                 _buildCampButton.onClick.AddListener(HandleBuildCampButtonClicked);
             }
+
+            if (_resourceWallet != null)
+            {
+                _resourceWallet.OnResourceChanged += HandleResourceChanged;
+            }
         }
 
         private void UnbindEvents()
@@ -121,6 +143,11 @@ namespace Project.WorldMap
             {
                 _buildCampButton.onClick.RemoveListener(HandleBuildCampButtonClicked);
             }
+
+            if (_resourceWallet != null)
+            {
+                _resourceWallet.OnResourceChanged -= HandleResourceChanged;
+            }
         }
 
         private void RefreshAll()
@@ -131,6 +158,14 @@ namespace Project.WorldMap
             UpdateWeekDisplay(state.CurrentWeek, state.MaxWeeks);
             UpdateAPDisplay(state.CurrentAP, state.BaseMaxAP);
             UpdateActionButtonsState();
+
+            if (_resourceWallet != null)
+            {
+                UpdateResourceDisplay(ResourceType.Gold, _resourceWallet.GetAmount(ResourceType.Gold));
+                UpdateResourceDisplay(ResourceType.Food, _resourceWallet.GetAmount(ResourceType.Food));
+                UpdateResourceDisplay(ResourceType.ArcaneEssence, _resourceWallet.GetAmount(ResourceType.ArcaneEssence));
+                UpdateResourceDisplay(ResourceType.LeylineWedge, _resourceWallet.GetAmount(ResourceType.LeylineWedge));
+            }
         }
 
         private void HandleEndWeekButtonClicked()
@@ -190,6 +225,11 @@ namespace Project.WorldMap
             _worldMapView.TryBuildCampAtCurrentPosition();
         }
 
+        private void HandleResourceChanged(ResourceType type, int currentAmount, int _)
+        {
+            UpdateResourceDisplay(type, currentAmount);
+        }
+
         private void UpdateWeekDisplay(int currentWeek, int maxWeeks)
         {
             if (_weekText == null) return;
@@ -228,6 +268,25 @@ namespace Project.WorldMap
             if (_buildCampButton != null)
             {
                 _buildCampButton.interactable = canAct;
+            }
+        }
+
+        private void UpdateResourceDisplay(ResourceType type, int amount)
+        {
+            switch (type)
+            {
+                case ResourceType.Gold:
+                    if (_goldText != null) _goldText.SetText("Gold: {0}", amount);
+                    break;
+                case ResourceType.Food:
+                    if (_foodText != null) _foodText.SetText("Food: {0}", amount);
+                    break;
+                case ResourceType.ArcaneEssence:
+                    if (_arcaneEssenceText != null) _arcaneEssenceText.SetText("Essence: {0}", amount);
+                    break;
+                case ResourceType.LeylineWedge:
+                    if (_leylineWedgeText != null) _leylineWedgeText.SetText("Wedge: {0}", amount);
+                    break;
             }
         }
         #endregion

@@ -1,6 +1,8 @@
 ﻿using System;
 using UnityEngine;
 using Project.Core.Common;
+using Project.Core.Economy;
+using Project.Core.Expedition;
 using Project.Core.HexGrid;
 using Project.Core.TurnSystem;
 
@@ -12,6 +14,10 @@ namespace Project.WorldMap
     [DefaultExecutionOrder(-100)]
     public sealed class WorldMapBootstrap : MonoBehaviour
     {
+        #region Constants
+        private const int InitialHqSightRadius = 1;
+        #endregion
+
         #region Inspector Settings
         [Header("Scene References")]
         [Tooltip("타일 렌더링 및 원정대 이동 연출을 담당하는 WorldMapView")]
@@ -38,6 +44,23 @@ namespace Project.WorldMap
 
         [Tooltip("기습 및 확률 판정에 사용할 난수 시드 (0이면 시간 기반 시드 사용)")]
         [SerializeField] private int _randomSeed = 0;
+
+        [Header("Initial Resources")]
+        [Tooltip("1주차 시작 시 보유 골드")]
+        [Min(0)]
+        [SerializeField] private int _initialGold = 500;
+
+        [Tooltip("1주차 시작 시 보유 식량")]
+        [Min(0)]
+        [SerializeField] private int _initialFood = 40;
+
+        [Tooltip("1주차 시작 시 보유 비전 정수")]
+        [Min(0)]
+        [SerializeField] private int _initialArcaneEssence = 10;
+
+        [Tooltip("1주차 시작 시 보유 대지맥의 쐐기")]
+        [Min(0)]
+        [SerializeField] private int _initialLeylineWedge = 1;
         #endregion
 
         #region Runtime State
@@ -46,10 +69,8 @@ namespace Project.WorldMap
         private ExpeditionMovementSystem _movementSystem;
         private TurnResolutionManager _turnManager;
         private BaseCampSystem _baseCampSystem;
-        #endregion
-
-        #region Constants
-        private const int InitialHqSightRadius = 1;
+        private ExpeditionPartyManager _partyManager;
+        private CampaignResourceWallet _resourceWallet;
         #endregion
 
         #region Unity Lifecycle
@@ -83,6 +104,18 @@ namespace Project.WorldMap
 
             // 1단계 보급로 안전 검사 핸들러 등록 (2~6단계 핸들러 구현 시 동일하게 RegisterHandler로 추가)
             _turnManager.RegisterHandler(new LogisticsHazardPhaseHandler(_gridModel, _supplyLineSystem));
+
+            _partyManager = new ExpeditionPartyManager();
+            _partyManager.TryRegisterParty(new ExpeditionParty(
+                partyId: 1,
+                faction: Faction.DemonKing,
+                initialPosition: hqCoords));
+
+            _resourceWallet = new CampaignResourceWallet(
+                _initialGold,
+                _initialFood,
+                _initialArcaneEssence,
+                _initialLeylineWedge);
         }
 
         private void BuildInitialTestGrid()
@@ -115,14 +148,6 @@ namespace Project.WorldMap
                     }
 
                     _gridModel.AddTile(new HexTileData(coords, owner, flags));
-
-                    // [임시 진단 로그] 외곽 타일 (2, 0)의 초기 생성 상태 1회 출력
-                    if (coords.Q == 2 && coords.R == 0)
-                    {
-                        int dist = coords.DistanceTo(hqCoords);
-                        _gridModel.TryGetTile(coords, out var created);
-                        Debug.Log($"[FogDebug] coords={coords}, dist={dist}, isInitialSight={isInitialSight}, flags={created.Flags}, IsExplored={created.IsExplored}");
-                    }
                 }
             }
         }
@@ -131,7 +156,7 @@ namespace Project.WorldMap
         {
             if (_worldMapView != null)
             {
-                _worldMapView.BindModel(_gridModel, _movementSystem, _turnManager, _baseCampSystem);
+                _worldMapView.BindModel(_gridModel, _movementSystem, _turnManager, _baseCampSystem, _partyManager);
                 _worldMapView.GenerateVisualMap();
             }
             else
@@ -150,7 +175,7 @@ namespace Project.WorldMap
 
             if (_hudView != null)
             {
-                _hudView.Initialize(_turnManager, _turnDriver, _worldMapView);
+                _hudView.Initialize(_turnManager, _turnDriver, _worldMapView, _resourceWallet);
             }
             else
             {
@@ -161,6 +186,17 @@ namespace Project.WorldMap
             _supplyLineSystem.RecalculateSupplyLines(_turnManager.State.HqCoordinates, Faction.DemonKing);
             _gridModel.FlushDirtyTiles();
         }
+
+#if UNITY_EDITOR
+        [ContextMenu("Test: +100 Gold / -5 Food")]
+        private void TestModifyResources()
+        {
+            if (_resourceWallet == null) return;
+
+            _resourceWallet.Add(ResourceType.Gold, 100);
+            _resourceWallet.ConsumeUpTo(ResourceType.Food, 5);
+        }
+#endif
         #endregion
     }
 }
